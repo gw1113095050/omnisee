@@ -1,5 +1,6 @@
 import { queryOne } from "@/lib/polardb";
 import { notFound } from "next/navigation";
+import ShareButton from "./ShareButton";
 
 export default async function ReportPage({
   params,
@@ -40,6 +41,14 @@ export default async function ReportPage({
   const risks = analysis.risks as Array<Record<string, string>>;
   const steps = analysis.next_steps as string[];
 
+  function ev(arr: unknown): string[] {
+    if (Array.isArray(arr)) return arr.map(String);
+    if (typeof arr === "string") {
+      try { const p = JSON.parse(arr); return Array.isArray(p) ? p : [arr]; } catch { return [arr]; }
+    }
+    return [];
+  }
+
   function es(text: string): string {
     return text
       .replace(/&/g, "&amp;")
@@ -54,6 +63,8 @@ export default async function ReportPage({
       <p className="text-sm text-gray-400 mb-6">
         {new Date(report.created_at).toLocaleDateString("zh-CN")}
       </p>
+
+      <ShareButton reportId={id} />
 
       {/* One-liner */}
       <div className="bg-blue-50 rounded-xl p-5 mb-8 text-center">
@@ -84,8 +95,8 @@ export default async function ReportPage({
           <Field label="定位陈述" value={dif.statement} />
           <div className="mb-3">
             <p className="text-sm text-gray-500 mb-1">支撑证据</p>
-            {(dif.evidence ? JSON.parse(dif.evidence) : [])
-              .map((e: string, i: number) => (
+            {ev(dif.evidence)
+              .map((e, i) => (
                 <p key={i} className="text-sm text-gray-700 ml-3">· {es(e)}</p>
               ))}
           </div>
@@ -102,14 +113,14 @@ export default async function ReportPage({
         <div className="space-y-3">
           <div className="mb-3">
             <p className="text-sm text-gray-500 mb-1">已有信任状</p>
-            {(prf.existing as string[])
+            {ev(prf.existing)
               ?.map((e, i) => (
                 <p key={i} className="text-sm text-green-700 ml-3">✓ {es(e)}</p>
               ))}
           </div>
           <div className="mb-3">
             <p className="text-sm text-gray-500 mb-1">信任状缺口</p>
-            {(prf.gaps as string[])
+            {ev(prf.gaps)
               ?.map((e, i) => (
                 <p key={i} className="text-sm text-red-600 ml-3">✗ {es(e)}</p>
               ))}

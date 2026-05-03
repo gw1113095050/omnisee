@@ -1,6 +1,28 @@
+"use client";
+
 import Link from "next/link";
+import { useState, useEffect } from "react";
+
+interface Report {
+  id: string;
+  report_type: string;
+  title: string;
+  status: string;
+  created_at: string;
+}
 
 export default function HomePage() {
+  const [reports, setReports] = useState<Report[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    fetch("/api/reports")
+      .then((r) => r.json())
+      .then((d) => { if (d.reports) setReports(d.reports); })
+      .catch(() => {})
+      .finally(() => setLoading(false));
+  }, []);
+
   return (
     <main className="max-w-lg mx-auto px-4 py-16 text-center">
       <h1 className="text-3xl font-bold mb-3">天眼通</h1>
@@ -15,12 +37,57 @@ export default function HomePage() {
           品牌三问框架分析 · AI 生成诊断报告 · 移动端随时查看
         </p>
         <Link
-          href="/login"
+          href="/omnisee/upload"
           className="block w-full py-3 bg-blue-600 text-white rounded-lg font-medium text-lg hover:bg-blue-700 transition"
         >
           开始战略体检
         </Link>
       </div>
+
+      {!loading && reports.length > 0 && (
+        <div className="text-left mb-10">
+          <h2 className="text-lg font-semibold mb-4">我的报告</h2>
+          <div className="space-y-3">
+            {reports.map((r) => (
+              <Link
+                key={r.id}
+                href={
+                  r.status === "done"
+                    ? `/omnisee/report/${r.id}`
+                    : `/omnisee/payment?reportId=${r.id}`
+                }
+                className="flex items-center justify-between p-4 border border-gray-200 rounded-lg hover:border-blue-300 transition"
+              >
+                <div className="text-left">
+                  <p className="font-medium text-sm">{r.title}</p>
+                  <p className="text-xs text-gray-400 mt-0.5">
+                    {new Date(r.created_at).toLocaleDateString("zh-CN")}
+                  </p>
+                </div>
+                <span
+                  className={`text-xs px-2 py-1 rounded ${
+                    r.status === "done"
+                      ? "bg-green-50 text-green-700"
+                      : r.status === "processing"
+                      ? "bg-blue-50 text-blue-700"
+                      : r.status === "failed"
+                      ? "bg-red-50 text-red-700"
+                      : "bg-gray-50 text-gray-600"
+                  }`}
+                >
+                  {r.status === "done"
+                    ? "已完成"
+                    : r.status === "processing"
+                    ? "分析中"
+                    : r.status === "failed"
+                    ? "失败"
+                    : "草稿"}
+                </span>
+              </Link>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className="text-left space-y-4">
         <h2 className="text-lg font-semibold">流程说明</h2>

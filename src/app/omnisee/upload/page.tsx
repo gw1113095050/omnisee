@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 
 const QUESTIONS = [
@@ -93,17 +93,19 @@ export default function UploadPage() {
     setError("");
   }
 
-  // Restore from localStorage on mount
-  useState(() => {
+  // Check auth + restore from localStorage on mount
+  useEffect(() => {
+    fetch("/api/auth/session").then((r) => {
+      if (!r.ok) router.push("/login");
+    });
+
     const saved = localStorage.getItem("omnisee_answers");
     if (saved) {
-      try {
-        setAnswers(JSON.parse(saved));
-      } catch {}
+      try { setAnswers(JSON.parse(saved)); } catch {}
     }
     const rid = localStorage.getItem("omnisee_reportId");
     if (rid) setReportId(rid);
-  });
+  }, []);
 
   return (
     <main className="max-w-lg mx-auto px-4 py-8">

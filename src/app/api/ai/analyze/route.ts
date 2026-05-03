@@ -41,17 +41,17 @@ function buildUserPrompt(inputs: Record<string, string>): string {
   ].join("\n");
 }
 
-async function callMiniMax(prompt: string): Promise<string> {
-  const response = await fetch(
-    `${process.env.MINIMAX_API_BASE}/v1/text/chatcompletion_v2`,
-    {
+async function callDeepSeek(prompt: string): Promise<string> {
+  const url = `${process.env.DEEPSEEK_BASE_URL}/v1/chat/completions`;
+  console.log("[DeepSeek] calling:", url);
+  const response = await fetch(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${process.env.MINIMAX_API_KEY}`,
+        Authorization: `Bearer ${process.env.DEEPSEEK_API_KEY}`,
       },
       body: JSON.stringify({
-        model: process.env.MINIMAX_MODEL || "MiniMax-Text-01",
+        model: process.env.DEEPSEEK_MODEL || "deepseek-chat",
         messages: [
           { role: "system", content: SYSTEM_PROMPT },
           { role: "user", content: prompt },
@@ -63,11 +63,13 @@ async function callMiniMax(prompt: string): Promise<string> {
   );
 
   if (!response.ok) {
-    throw new Error(`MiniMax API error: ${response.status}`);
+    const body = await response.text();
+    console.error("[DeepSeek] error:", response.status, body);
+    throw new Error(`DeepSeek API error: ${response.status} — ${body}`);
   }
 
   const data = await response.json();
-  return data.choices?.[0]?.message?.content || data.reply || "";
+  return data.choices?.[0]?.message?.content || "";
 }
 
 export async function POST(request: NextRequest) {
@@ -115,7 +117,7 @@ async function runAnalysis(
 ): Promise<void> {
   try {
     const prompt = buildUserPrompt(inputs);
-    const raw = await callMiniMax(prompt);
+    const raw = await callDeepSeek(prompt);
     const analysis = parseAIResponse(raw);
 
     const content = JSON.stringify(analysis);

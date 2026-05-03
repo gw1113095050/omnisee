@@ -53,7 +53,7 @@ export default function LoginPage() {
       if (!res.ok) throw new Error(data.error);
 
       localStorage.setItem("omnisee_token", "session");
-      router.push("/omnisee/upload");
+      router.push("/");
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "验证失败");
     } finally {

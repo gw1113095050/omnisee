@@ -3,25 +3,66 @@
 import { useState, useEffect, useCallback } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 
+declare global {
+  interface Window {
+    wx?: {
+      chooseWXPay: (params: Record<string, string>) => void;
+    };
+  }
+}
+
 export default function PaymentPage() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const reportId = searchParams.get("reportId");
-  const [status, setStatus] = useState<"pending" | "paying" | "paid" | "processing" | "done">("pending");
+  const [status, setStatus] = useState<"pending" | "paying" | "processing" | "done">("pending");
   const [orderId, setOrderId] = useState<string | null>(null);
+  const [payParams, setPayParams] = useState<Record<string, string> | null>(null);
+  const [payType, setPayType] = useState<"simulated" | "wechat">("simulated");
   const [error, setError] = useState("");
 
   const createOrder = useCallback(async () => {
     if (!reportId) return;
     try {
+      // Get openid from URL (WeChat OAuth redirect)
+      const openid = searchParams.get("openid") || undefined;
+
       const res = await fetch("/api/order/create", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ reportId, productSku: "strategy_check_99" }),
+        body: JSON.stringify({ reportId, productSku: "strategy_check_99", openid }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error);
-      setOrderId(data.orderId);
+
+      let oid = data.orderId;
+      if (!res.ok) {
+        if (res.status === 409 && data.orderId) {
+          oid = data.orderId;
+        } else {
+          throw new Error(data.error);
+        }
+      }
+      setOrderId(oid);
+      if (data.payType) setPayType(data.payType);
+      if (data.payParams) setPayParams(data.payParams);
+
+      const statusRes = await fetch(`/api/order/${oid}/status`);
+      const statusData = await statusRes.json();
+
+      if (statusData.status === "paid") {
+        const reportRes = await fetch(`/api/reports/${reportId}/status`);
+        const reportData = await reportRes.json();
+        if (reportData.status === "done") {
+          router.push(`/omnisee/report/${reportId}`);
+        } else if (reportData.status === "processing") {
+          setStatus("processing");
+          pollStatus(reportId);
+        } else if (reportData.status === "failed") {
+          setError("上次分析失败，请重试");
+        } else {
+          triggerAnalysis();
+        }
+      }
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "创建订单失败");
     }
@@ -33,18 +74,36 @@ export default function PaymentPage() {
 
   async function handlePay() {
     if (!orderId) return;
-    setStatus("paying");
     setError("");
 
+    if (payType === "wechat" && payParams && window.wx) {
+      setStatus("paying");
+      window.wx.chooseWXPay({
+        ...payParams,
+        success() {
+          setStatus("processing");
+          confirmPay();
+        },
+        fail() {
+          setError("支付取消或失败");
+          setStatus("pending");
+        },
+      });
+      return;
+    }
+
+    // Simulated payment
+    setStatus("paying");
     try {
       const res = await fetch(`/api/order/${orderId}/notify`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error);
-
-      setStatus("paid");
+      if (!res.ok) {
+        if (res.status === 409) { triggerAnalysis(); return; }
+        throw new Error(data.error);
+      }
       triggerAnalysis();
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "支付失败");
@@ -52,10 +111,31 @@ export default function PaymentPage() {
     }
   }
 
+  async function confirmPay() {
+    if (!orderId) return;
+    try {
+      await fetch(`/api/order/${orderId}/notify`, { method: "POST", headers: { "Content-Type": "application/json" } });
+    } catch {}
+    triggerAnalysis();
+  }
+
+  async function handleRetry() {
+    setError("");
+    setStatus("processing");
+    if (!reportId) return;
+    try {
+      await fetch(`/api/reports/${reportId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: "draft" }),
+      });
+    } catch {}
+    triggerAnalysis();
+  }
+
   async function triggerAnalysis() {
     if (!reportId) return;
     setStatus("processing");
-
     try {
       const res = await fetch("/api/ai/analyze", {
         method: "POST",
@@ -63,11 +143,14 @@ export default function PaymentPage() {
         body: JSON.stringify({ reportId }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error);
-
+      if (!res.ok) {
+        if (res.status === 409) { pollStatus(reportId); return; }
+        throw new Error(data.error);
+      }
       pollStatus(reportId);
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "分析启动失败");
+      setStatus("pending");
     }
   }
 
@@ -85,9 +168,7 @@ export default function PaymentPage() {
           setError("AI 分析失败，请重试");
           setStatus("pending");
         }
-      } catch {
-        // Continue polling
-      }
+      } catch {}
     }, 3000);
   }
 
@@ -100,6 +181,9 @@ export default function PaymentPage() {
         <p className="text-sm text-gray-400 mb-2">支付金额</p>
         <p className="text-5xl font-bold text-blue-600 mb-1">¥99</p>
         <p className="text-xs text-gray-400">品牌三问 AI 分析报告</p>
+        {payType === "simulated" && (
+          <p className="text-xs text-orange-500 mt-2">模拟支付模式</p>
+        )}
       </div>
 
       {status === "processing" && (
@@ -111,15 +195,18 @@ export default function PaymentPage() {
       )}
 
       {error && (
-        <p className="text-red-500 text-sm mb-4">{error}</p>
+        <div className="mb-4">
+          <p className="text-red-500 text-sm mb-3">{error}</p>
+          {error.includes("失败") && (
+            <button onClick={handleRetry} className="w-full py-3 border border-blue-600 text-blue-600 rounded-lg font-medium">
+              重新分析
+            </button>
+          )}
+        </div>
       )}
 
       {status === "pending" && (
-        <button
-          onClick={handlePay}
-          disabled={!orderId}
-          className="w-full py-3 bg-blue-600 text-white rounded-lg font-medium text-lg disabled:opacity-50"
-        >
+        <button onClick={handlePay} disabled={!orderId} className="w-full py-3 bg-blue-600 text-white rounded-lg font-medium text-lg disabled:opacity-50">
           立即支付 ¥99
         </button>
       )}

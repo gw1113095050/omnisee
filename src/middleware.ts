@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
 import { jwtVerify } from "jose";
-import { checkRateLimit } from "./rate-limit";
 
 const SECRET = new TextEncoder().encode(
   process.env.SESSION_SECRET || "dev-secret-change-in-production"
@@ -9,34 +8,8 @@ const SECRET = new TextEncoder().encode(
 const AUTH_REQUIRED = ["/api/reports", "/api/ai", "/api/order"];
 const COOKIE_NAME = "omnisee_session";
 
-const RATE_LIMITS: Record<string, { max: number; window: number }> = {
-  "/api/ai/analyze": { max: 5, window: 60 },
-  "/api/auth/login": { max: 1, window: 60 },
-  "/api/reports": { max: 30, window: 60 },
-};
-
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
-  const ip =
-    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-    "anonymous";
-
-  for (const [prefix, limit] of Object.entries(RATE_LIMITS)) {
-    if (pathname.startsWith(prefix)) {
-      const { allowed } = await checkRateLimit(
-        `${prefix}:${ip}`,
-        limit.max,
-        limit.window
-      );
-      if (!allowed) {
-        return NextResponse.json(
-          { error: "请求太频繁，请稍后再试" },
-          { status: 429 }
-        );
-      }
-      break;
-    }
-  }
 
   const needsAuth = AUTH_REQUIRED.some((prefix) =>
     pathname.startsWith(prefix)

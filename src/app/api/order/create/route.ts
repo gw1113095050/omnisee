@@ -1,15 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { query, queryOne } from "@/lib/polardb";
+import { createJSAPIOrder } from "@/lib/wechat-pay";
 
-const PRODUCTS: Record<string, { amount: number; triggerAnalysis: boolean }> = {
-  strategy_check_99: { amount: 9900, triggerAnalysis: true },
-  competitor_scan_999: { amount: 99900, triggerAnalysis: false },
+const PRODUCTS: Record<string, { amount: number; description: string }> = {
+  strategy_check_99: { amount: 9900, description: "战略体检报告" },
+  competitor_scan_999: { amount: 99900, description: "竞品深度扫描" },
 };
 
 export async function POST(request: NextRequest) {
   try {
     const userId = request.headers.get("x-user-id");
-    const { reportId, productSku } = await request.json();
+    const { reportId, productSku, openid } = await request.json();
 
     if (!reportId || !productSku) {
       return NextResponse.json(
@@ -23,7 +24,6 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "无效的产品SKU" }, { status: 400 });
     }
 
-    // Verify report ownership
     const report = await queryOne<{ id: string }>(
       "SELECT id FROM reports WHERE id = $1 AND user_id = $2",
       [reportId, userId]
@@ -32,7 +32,6 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "报告不存在" }, { status: 404 });
     }
 
-    // Check for existing pending/paid order
     const existing = await queryOne<{ id: string }>(
       "SELECT id FROM orders WHERE report_id = $1 AND user_id = $2 AND status IN ('pending', 'paid')",
       [reportId, userId]
@@ -48,8 +47,33 @@ export async function POST(request: NextRequest) {
       "INSERT INTO orders (user_id, report_id, product_sku, amount, status) VALUES ($1, $2, $3, $4, 'pending') RETURNING id",
       [userId, reportId, productSku, product.amount]
     );
+    const orderId = rows[0].id;
 
-    return NextResponse.json({ orderId: rows[0].id, amount: product.amount });
+    // Try WeChat Pay
+    if (openid) {
+      const result = await createJSAPIOrder(
+        orderId,
+        product.amount,
+        product.description,
+        openid
+      );
+      if ("prepayId" in result) {
+        return NextResponse.json({
+          orderId,
+          amount: product.amount,
+          prepayId: result.prepayId,
+          payParams: result.payParams,
+          payType: "wechat",
+        });
+      }
+      // WeChat Pay failed — fall back to simulated
+    }
+
+    return NextResponse.json({
+      orderId,
+      amount: product.amount,
+      payType: "simulated",
+    });
   } catch (error) {
     console.error("Create order error:", error);
     return NextResponse.json({ error: "创建订单失败" }, { status: 500 });
