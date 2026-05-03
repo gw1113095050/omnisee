@@ -155,6 +155,7 @@ export default function PaymentPage() {
   }
 
   function pollStatus(rid: string) {
+    Notification.requestPermission();
     const interval = setInterval(async () => {
       try {
         const res = await fetch(`/api/reports/${rid}/status`);
@@ -162,6 +163,7 @@ export default function PaymentPage() {
         if (data.status === "done") {
           clearInterval(interval);
           setStatus("done");
+          new Notification("报告已生成", { body: "点击查看你的品牌战略体检报告", icon: "/favicon.ico" });
           router.push(`/omnisee/report/${rid}`);
         } else if (data.status === "failed") {
           clearInterval(interval);
